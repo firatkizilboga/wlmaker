@@ -95,6 +95,8 @@
     HotCorner = {
         // Delay for the pointer occupying a corner before triggering 'Enter'.
         TriggerDelay = 500;
+        // Snap threshold in pixels (distance from edge to trigger snap).
+        SnapThreshold = 20;
         // For each corner 'TopLeft', 'TopRight', 'BottomLeft' and 'BottomRight'
         // there are 'Enter' and 'Leave' events that can be bound to an action.
         TopLeftEnter = LockScreen;

@@ -385,7 +385,7 @@ void test_create_destroy(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        server.wlr_output_layout_ptr, "1", &ts);
+        server.wlr_output_layout_ptr, "1", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_root_add_workspace(server.root_ptr, ws_ptr);
 

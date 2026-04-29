@@ -358,7 +358,7 @@ void test_title(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &ts);
+        wlr_output_layout_ptr, "t", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_workspace_enable(ws_ptr, true);
 

@@ -83,6 +83,8 @@ struct _wlmaker_corner_t {
 
     /** Configuration: Wait time before triggering 'Enter',. */
     uint64_t                  trigger_delay_msec;
+    /** Configuration: Snap threshold in pixels. */
+    uint64_t                  snap_threshold;
     /** Action when entering the top-left corner. */
     wlmaker_action_t          top_left_enter_action;
     /** Action when leaving the top-left corner. */
@@ -127,6 +129,9 @@ static const bspl_desc_t _wlmaker_corner_config_desc[] = {
     BSPL_DESC_UINT64(
         "TriggerDelay", true, wlmaker_corner_t,
         trigger_delay_msec, trigger_delay_msec, 500),
+    BSPL_DESC_UINT64(
+        "SnapThreshold", false, wlmaker_corner_t,
+        snap_threshold, snap_threshold, 20),
     BSPL_DESC_ENUM(
         "TopLeftEnter", false, wlmaker_corner_t,
         top_left_enter_action,top_left_enter_action,
@@ -231,6 +236,13 @@ void wlmaker_corner_destroy(wlmaker_corner_t *corner_ptr)
     }
 
     free(corner_ptr);
+}
+
+/* ------------------------------------------------------------------------- */
+const uint64_t *wlmaker_corner_get_snap_threshold(
+    wlmaker_corner_t *corner_ptr)
+{
+    return &corner_ptr->snap_threshold;
 }
 
 /* == Local (static) methods =============================================== */

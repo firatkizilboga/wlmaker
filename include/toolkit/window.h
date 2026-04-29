@@ -311,6 +311,45 @@ void wlmtk_window_commit_size(
 struct wlr_box wlmtk_window_get_size(wlmtk_window_t *window_ptr);
 
 /**
+ * Returns the height of the window's resize bar.
+ *
+ * @param window_ptr
+ *
+ * @return The height in pixels. Returns 0 if the window currently has no
+ *     active resize bar (e.g. CSD, non-resizable, or fullscreen).
+ */
+uint64_t wlmtk_window_get_resizebar_height(wlmtk_window_t *window_ptr);
+
+/**
+ * Returns the height of the window's title bar.
+ *
+ * @param window_ptr
+ *
+ * @return The height in pixels. Returns 0 if the window currently has no
+ *     active title bar (e.g. CSD or fullscreen).
+ */
+uint64_t wlmtk_window_get_titlebar_height(wlmtk_window_t *window_ptr);
+
+/**
+ * Returns the total height of visible vertical margins between the titlebar,
+ * content, and resizebar.
+ *
+ * @param window_ptr
+ *
+ * @return The height in pixels.
+ */
+uint64_t wlmtk_window_get_vertical_margin_height(wlmtk_window_t *window_ptr);
+
+/**
+ * Returns the total height of the window's top and bottom border.
+ *
+ * @param window_ptr
+ *
+ * @return The height in pixels.
+ */
+uint64_t wlmtk_window_get_vertical_border_height(wlmtk_window_t *window_ptr);
+
+/**
  * Sets the resizing edges. Keeps the opposite edges firm when resizing.
  *
  * @param window_ptr
@@ -401,7 +440,28 @@ void wlmtk_window_request_shaded(wlmtk_window_t *window_ptr, bool shaded);
 bool wlmtk_window_is_shaded(wlmtk_window_t *window_ptr);
 
 /**
+ * Sets whether the window is currently snapped.
+ *
+ * @param window_ptr
+ * @param snapped
+ */
+void wlmtk_window_set_snapped(wlmtk_window_t *window_ptr, bool snapped);
+
+/** @return whether the window currently is snapped. */
+bool wlmtk_window_is_snapped(wlmtk_window_t *window_ptr);
+
+/**
+ * Returns the organic (floating) bounding box of the window.
+ *
+ * @param window_ptr
+ *
+ * @return The organic bounding box.
+ */
+struct wlr_box wlmtk_window_get_organic_box(wlmtk_window_t *window_ptr);
+
+/**
  * En-/Disables the window menu.
+
  *
  * @param window_ptr
  * @param enabled

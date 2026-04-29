@@ -408,7 +408,8 @@ void test_layout(bs_test_t *test_ptr)
 
     static const struct wlmtk_tile_style ts = { .size = 64 };
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "test", &ts);
+        wlr_output_layout_ptr, "test", &ts, NULL);
+
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
 
     wlmtk_layer_t *layer_ptr = wlmtk_layer_create(wlr_output_layout_ptr);

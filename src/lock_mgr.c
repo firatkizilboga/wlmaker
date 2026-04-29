@@ -828,7 +828,7 @@ void test_lock_unlock(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style tile_style = {};
     wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
-        server.wlr_output_layout_ptr, "name", &tile_style);
+        server.wlr_output_layout_ptr, "name", &tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
     wlmtk_root_add_workspace(server.root_ptr, workspace_ptr);
 
@@ -907,7 +907,7 @@ void test_lock_crash(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style tile_style = {};
     wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
-        server.wlr_output_layout_ptr, "name", &tile_style);
+        server.wlr_output_layout_ptr, "name", &tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
     wlmtk_root_add_workspace(server.root_ptr, workspace_ptr);
 
@@ -984,7 +984,7 @@ void test_lock_multi_output(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style tile_style = {};
     wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
-        server.wlr_output_layout_ptr, "name", &tile_style);
+        server.wlr_output_layout_ptr, "name", &tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
     wlmtk_root_add_workspace(server.root_ptr, workspace_ptr);
 

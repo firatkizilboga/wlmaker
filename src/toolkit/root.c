@@ -878,7 +878,7 @@ void test_workspaces(bs_test_t *test_ptr)
 
     static const struct wlmtk_tile_style tstyle = {};
     wlmtk_workspace_t *ws1_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "1", &tstyle);
+        wlr_output_layout_ptr, "1", &tstyle, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws1_ptr);
     wlmtk_root_add_workspace(root_ptr, ws1_ptr);
     BS_TEST_VERIFY_EQ(
@@ -895,7 +895,7 @@ void test_workspaces(bs_test_t *test_ptr)
     BS_TEST_VERIFY_EQ(test_ptr, 0, l.calls);
 
     wlmtk_workspace_t *ws2_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "2", &tstyle);
+        wlr_output_layout_ptr, "2", &tstyle, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws2_ptr);
     wlmtk_root_add_workspace(root_ptr, ws2_ptr);
     BS_TEST_VERIFY_EQ(
@@ -1036,11 +1036,11 @@ void test_pointer_move(bs_test_t *test_ptr)
 
     static const struct wlmtk_tile_style tstyle = {};
     wlmtk_workspace_t *ws1_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "1", &tstyle);
+        wlr_output_layout_ptr, "1", &tstyle, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws1_ptr);
     wlmtk_root_add_workspace(root_ptr, ws1_ptr);
     wlmtk_workspace_t *ws2_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "2", &tstyle);
+        wlr_output_layout_ptr, "2", &tstyle, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws2_ptr);
     wlmtk_root_add_workspace(root_ptr, ws2_ptr);
 

@@ -1094,7 +1094,7 @@ void *_wlmaker_xdg_toplevel_test_setup(void)
 
     static const struct wlmtk_tile_style ts = { .size = 64 };
     td_ptr->workspace_ptr = wlmtk_workspace_create(
-        td_ptr->test_layout.wlr_output_layout_ptr, "test", &ts);
+        td_ptr->test_layout.wlr_output_layout_ptr, "test", &ts, NULL);
     if (NULL == td_ptr->workspace_ptr) goto error;
     wlmtk_root_add_workspace(td_ptr->server.root_ptr, td_ptr->workspace_ptr);
 

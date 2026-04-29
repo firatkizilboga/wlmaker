@@ -278,7 +278,8 @@ bool create_workspaces(
         wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
             server_ptr->wlr_output_layout_ptr,
             s.name,
-            &server_ptr->style_ptr->tile);
+            &server_ptr->style_ptr->tile,
+            wlmaker_corner_get_snap_threshold(server_ptr->corner_ptr));
         if (NULL == workspace_ptr) {
             bs_log(BS_ERROR, "Failed wlmtk_workspace_create(\"%s\")", s.name);
             rv = false;

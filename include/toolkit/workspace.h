@@ -62,6 +62,8 @@ typedef enum {
  * @param wlr_output_layout_ptr Output layout. Must outlive the workspace.
  * @param name_ptr
  * @param tile_style_ptr
+ * @param snap_threshold_ptr  Pointer to the snap threshold (in pixels).
+ *                            The workspace will keep the pointer.
  *
  * @return Pointer to the workspace state, or NULL on error. Must be free'd
  *     via @ref wlmtk_workspace_destroy.
@@ -69,7 +71,8 @@ typedef enum {
 wlmtk_workspace_t *wlmtk_workspace_create(
     struct wlr_output_layout *wlr_output_layout_ptr,
     const char *name_ptr,
-    const struct wlmtk_tile_style *tile_style_ptr);
+    const struct wlmtk_tile_style *tile_style_ptr,
+    const uint64_t *snap_threshold_ptr);
 
 /**
  * Destroys the workspace. Will destroy any stil-contained element.

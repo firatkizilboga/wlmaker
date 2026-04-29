@@ -22,6 +22,7 @@
 
 #include <libbase/libbase.h>
 #include <linux/input-event-codes.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <wayland-server-core.h>
 #include <wayland-util.h>
@@ -37,12 +38,27 @@
 #include "container.h"
 #include "fsm.h"
 #include "input.h"
+#include "window.h"
 #include "layer.h"
 #include "test.h"  // IWYU pragma: keep
 #include "tile.h"
 #include "util.h"
+#include "box.h"
 
 /* == Declarations ========================================================= */
+
+/** Edge to snap a window to. */
+typedef enum {
+    WLMTK_WORKSPACE_SNAP_NONE = 0,
+    WLMTK_WORKSPACE_SNAP_LEFT,
+    WLMTK_WORKSPACE_SNAP_RIGHT,
+    WLMTK_WORKSPACE_SNAP_TOP,
+    WLMTK_WORKSPACE_SNAP_BOTTOM,
+    WLMTK_WORKSPACE_SNAP_TOP_LEFT,
+    WLMTK_WORKSPACE_SNAP_TOP_RIGHT,
+    WLMTK_WORKSPACE_SNAP_BOTTOM_LEFT,
+    WLMTK_WORKSPACE_SNAP_BOTTOM_RIGHT,
+} wlmtk_workspace_snap_edge_t;
 
 /** State of the workspace. */
 struct _wlmtk_workspace_t {
@@ -95,6 +111,10 @@ struct _wlmtk_workspace_t {
     int                       initial_height;
     /** Edges currently active for resizing: `enum wlr_edges`. */
     uint32_t                  resize_edges;
+    /** Edge to snap window to during move. 0 = none, 1 = left, 2 = right, etc. */
+    wlmtk_workspace_snap_edge_t snap_edge;
+    /** Output selected for snapping, based on the pointer position. */
+    struct wlr_output         *snap_output_ptr;
 
     /** Top left X coordinate of workspace. */
     int                       x1;
@@ -116,8 +136,11 @@ struct _wlmtk_workspace_t {
 
     /** Copy of the tile's style, for dimensions; */
     struct wlmtk_tile_style   tile_style;
+    /** Pointer to snap threshold configuration. */
+    const uint64_t            *snap_threshold_ptr;
 
     /** Listener for wlr_output_layout::events.change. */
+
     struct wl_listener        output_layout_change_listener;
     /** Listener for @ref wlmtk_element_events_t::pointer_leave. */
     struct wl_listener        element_pointer_leave_listener;
@@ -203,13 +226,15 @@ static const wlmtk_fsm_transition_t pfsm_transitions[] = {
 wlmtk_workspace_t *wlmtk_workspace_create(
     struct wlr_output_layout *wlr_output_layout_ptr,
     const char *name_ptr,
-    const struct wlmtk_tile_style *tile_style_ptr)
+    const struct wlmtk_tile_style *tile_style_ptr,
+    const uint64_t *snap_threshold_ptr)
 {
     wlmtk_workspace_t *workspace_ptr =
         logged_calloc(1, sizeof(wlmtk_workspace_t));
     if (NULL == workspace_ptr) return NULL;
     workspace_ptr->wlr_output_layout_ptr = wlr_output_layout_ptr;
     workspace_ptr->tile_style = *tile_style_ptr;
+    workspace_ptr->snap_threshold_ptr = snap_threshold_ptr;
     workspace_ptr->name_ptr = logged_strdup(name_ptr);
     if (NULL == workspace_ptr->name_ptr) {
         wlmtk_workspace_destroy(workspace_ptr);
@@ -495,6 +520,10 @@ struct wlr_box wlmtk_workspace_get_fullscreen_extents(
     // No output provided. Pick the primary (first one in layout).
     if (NULL == wlr_output_ptr) {
         if (wl_list_empty(&workspace_ptr->wlr_output_layout_ptr->outputs)) {
+            extents.x = workspace_ptr->x1;
+            extents.y = workspace_ptr->y1;
+            extents.width = workspace_ptr->x2 - workspace_ptr->x1;
+            extents.height = workspace_ptr->y2 - workspace_ptr->y1;
             return extents;
         }
 
@@ -1035,10 +1064,18 @@ bool pfsm_move_begin(wlmtk_fsm_t *fsm_ptr, void *ud_ptr)
         fsm_ptr, wlmtk_workspace_t, fsm);
 
     workspace_ptr->grabbed_window_ptr = ud_ptr;
+    wlmtk_window_t *window_ptr = workspace_ptr->grabbed_window_ptr;
+
     workspace_ptr->motion_x =
         workspace_ptr->super_container.super_element.last_pointer_motion_event.x;
     workspace_ptr->motion_y =
         workspace_ptr->super_container.super_element.last_pointer_motion_event.y;
+
+    if (wlmtk_window_is_snapped(window_ptr)) {
+        struct wlr_box organic_box = wlmtk_window_get_organic_box(window_ptr);
+        wlmtk_window_request_size(window_ptr, &organic_box);
+        wlmtk_window_set_snapped(window_ptr, false);
+    }
 
     wlmtk_element_get_position(
         wlmtk_window_element(workspace_ptr->grabbed_window_ptr),
@@ -1069,6 +1106,58 @@ bool pfsm_move_motion(wlmtk_fsm_t *fsm_ptr, __UNUSED__ void *ud_ptr)
         workspace_ptr->grabbed_window_ptr,
         workspace_ptr->initial_x + rel_x,
         workspace_ptr->initial_y + rel_y);
+    double mouse_x = workspace_ptr->super_container.super_element.last_pointer_motion_event.x;
+    double mouse_y = workspace_ptr->super_container.super_element.last_pointer_motion_event.y;
+
+    struct wlr_output *output_ptr = wlr_output_layout_output_at(
+        workspace_ptr->wlr_output_layout_ptr, mouse_x, mouse_y);
+    if (NULL == output_ptr) {
+        output_ptr = wlmtk_window_get_wlr_output(
+            workspace_ptr->grabbed_window_ptr);
+    }
+    struct wlr_box extents;
+    if (NULL != output_ptr) {
+        wlr_output_layout_get_box(workspace_ptr->wlr_output_layout_ptr,
+                                  output_ptr, &extents);
+    } else {
+        extents.x = workspace_ptr->x1;
+        extents.y = workspace_ptr->y1;
+        extents.width = workspace_ptr->x2 - workspace_ptr->x1;
+        extents.height = workspace_ptr->y2 - workspace_ptr->y1;
+    }
+
+    // Detect snap zones (pixels from edges)
+    int snap_threshold = (NULL != workspace_ptr->snap_threshold_ptr) ?
+        *workspace_ptr->snap_threshold_ptr : 0;
+    workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_NONE;
+    workspace_ptr->snap_output_ptr = NULL;
+
+    bool near_left = mouse_x < extents.x + snap_threshold;
+    bool near_right = mouse_x > extents.x + extents.width - snap_threshold;
+    bool near_top = mouse_y < extents.y + snap_threshold;
+    bool near_bottom = mouse_y > extents.y + extents.height - snap_threshold;
+
+    // Check corners first
+    if (near_left && near_top) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_TOP_LEFT;
+    } else if (near_right && near_top) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_TOP_RIGHT;
+    } else if (near_left && near_bottom) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_BOTTOM_LEFT;
+    } else if (near_right && near_bottom) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_BOTTOM_RIGHT;
+    } else if (near_left) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_LEFT;
+    } else if (near_right) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_RIGHT;
+    } else if (near_top) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_TOP;
+    } else if (near_bottom) {
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_BOTTOM;
+    }
+    if (workspace_ptr->snap_edge != WLMTK_WORKSPACE_SNAP_NONE) {
+        workspace_ptr->snap_output_ptr = output_ptr;
+    }
 
     return true;
 }
@@ -1153,8 +1242,92 @@ bool pfsm_reset(wlmtk_fsm_t *fsm_ptr, __UNUSED__ void *ud_ptr)
     wlmtk_workspace_t *workspace_ptr = BS_CONTAINER_OF(
         fsm_ptr, wlmtk_workspace_t, fsm);
 
-    wlmtk_window_set_resize_edges(workspace_ptr->grabbed_window_ptr, 0);
+    wlmtk_window_t *gw = workspace_ptr->grabbed_window_ptr;
+    wlmtk_window_set_resize_edges(gw, 0);
 
+    if (workspace_ptr->snap_edge == WLMTK_WORKSPACE_SNAP_NONE) {
+        workspace_ptr->snap_output_ptr = NULL;
+        workspace_ptr->grabbed_window_ptr = NULL;
+        return true;
+    }
+
+    struct wlr_output *output_ptr = workspace_ptr->snap_output_ptr;
+    if (NULL == output_ptr) {
+        output_ptr = wlmtk_window_get_wlr_output(gw);
+    }
+    struct wlr_box extents;
+    if (NULL != output_ptr) {
+        wlr_output_layout_get_box(workspace_ptr->wlr_output_layout_ptr,
+                                  output_ptr, &extents);
+    } else {
+        extents.x = workspace_ptr->x1;
+        extents.y = workspace_ptr->y1;
+        extents.width = workspace_ptr->x2 - workspace_ptr->x1;
+        extents.height = workspace_ptr->y2 - workspace_ptr->y1;
+    }
+
+    uint64_t resize_h = wlmtk_window_get_resizebar_height(gw);
+    uint64_t title_h = wlmtk_window_get_titlebar_height(gw);
+    uint64_t margin_h = wlmtk_window_get_vertical_margin_height(gw);
+    uint64_t border_h = wlmtk_window_get_vertical_border_height(gw);
+    uint64_t deco_h = resize_h + title_h + margin_h + border_h;
+
+    struct wlr_box target;
+    int half_w = extents.width / 2;
+    int half_h = extents.height / 2;
+    int snap_h = half_h;
+
+    switch (workspace_ptr->snap_edge) {
+    case WLMTK_WORKSPACE_SNAP_LEFT:
+        target = (struct wlr_box){extents.x, extents.y,
+                                  half_w, extents.height};
+        break;
+    case WLMTK_WORKSPACE_SNAP_RIGHT:
+        target = (struct wlr_box){extents.x + half_w, extents.y,
+                                  half_w, extents.height};
+        break;
+    case WLMTK_WORKSPACE_SNAP_TOP:
+        target = (struct wlr_box){extents.x, extents.y,
+                                  extents.width, snap_h};
+        break;
+    case WLMTK_WORKSPACE_SNAP_BOTTOM:
+        target = (struct wlr_box){extents.x, extents.y + half_h,
+                                  extents.width, snap_h};
+        break;
+    case WLMTK_WORKSPACE_SNAP_TOP_LEFT:
+        target = (struct wlr_box){extents.x, extents.y,
+                                  half_w, snap_h};
+        break;
+    case WLMTK_WORKSPACE_SNAP_TOP_RIGHT:
+        target = (struct wlr_box){extents.x + half_w, extents.y,
+                                  half_w, snap_h};
+        break;
+    case WLMTK_WORKSPACE_SNAP_BOTTOM_LEFT:
+        target = (struct wlr_box){extents.x, extents.y + half_h,
+                                  half_w, snap_h};
+        break;
+    case WLMTK_WORKSPACE_SNAP_BOTTOM_RIGHT:
+        target = (struct wlr_box){extents.x + half_w,
+                                  extents.y + half_h,
+                                  half_w, snap_h};
+        break;
+    default:
+        workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_NONE;
+        workspace_ptr->snap_output_ptr = NULL;
+        workspace_ptr->grabbed_window_ptr = NULL;
+        return true;
+    }
+
+    wlmtk_workspace_set_window_position(workspace_ptr, gw, target.x, target.y);
+    struct wlr_box content_size = {
+        .width = target.width,
+        .height = target.height > (int)deco_h ? target.height - (int)deco_h : 1
+    };
+    wlmtk_window_request_size(gw, &content_size);
+    wlmtk_window_set_snapped(gw, true);
+
+    workspace_ptr->snap_edge = WLMTK_WORKSPACE_SNAP_NONE;
+    workspace_ptr->snap_output_ptr = NULL;
     workspace_ptr->grabbed_window_ptr = NULL;
     return true;
 }
@@ -1209,7 +1382,7 @@ void test_create_destroy(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, -10, -20);
 
     wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
 
     BS_TEST_VERIFY_EQ(
@@ -1260,7 +1433,7 @@ void test_map_unmap(bs_test_t *test_ptr)
         wlr_scene_ptr, wlr_output_layout_ptr);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, root_ptr);
     wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "test", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "test", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
     wlmtk_root_add_workspace(root_ptr, workspace_ptr);
     struct wlr_output output = { .width = 1024, .height = 768, .scale = 1 };
@@ -1325,7 +1498,7 @@ void test_move(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_element_set_visible(wlmtk_workspace_element(ws_ptr), true);
 
@@ -1389,7 +1562,7 @@ void test_unmap_during_move(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_element_set_visible(wlmtk_workspace_element(ws_ptr), true);
 
@@ -1458,7 +1631,7 @@ void test_resize(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_element_set_visible(wlmtk_workspace_element(ws_ptr), true);
 
@@ -1541,7 +1714,7 @@ void test_enable(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_workspace_enable(ws_ptr, false);
 
@@ -1597,7 +1770,7 @@ void test_activate(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_element_set_visible(wlmtk_workspace_element(ws_ptr), true);
     wlmtk_workspace_enable(ws_ptr, true);
@@ -1679,7 +1852,7 @@ void test_activate_cycling(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_workspace_enable(ws_ptr, true);
     bs_dllist_t *windows_ptr = wlmtk_workspace_get_windows_dllist(
@@ -1760,7 +1933,7 @@ void test_multi_output_extents(bs_test_t *test_ptr)
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, wlr_output_layout_ptr);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
 
     struct wlr_output o1 = { .width = 100, .height = 200, .scale = 1 };
     wlmtk_test_wlr_output_init(&o1);
@@ -1842,7 +2015,7 @@ void test_multi_output_reposition(bs_test_t *test_ptr)
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, wlr_output_layout_ptr);
 
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
+        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style, NULL);
 
     struct wlr_output o1 = { .width = 100, .height = 200, .scale = 1 };
     wlmtk_test_wlr_output_init(&o1);

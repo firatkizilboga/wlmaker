@@ -274,9 +274,7 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
 
     case WLMAKER_ACTION_WORKSPACE_ADD:
         workspace_ptr = wlmtk_workspace_create(
-            server_ptr->wlr_output_layout_ptr,
-            "New",
-            &server_ptr->style_ptr->tile);
+            server_ptr->wlr_output_layout_ptr, "New", &server_ptr->style_ptr->tile, NULL);
         if (NULL != workspace_ptr) {
             bs_dllist_node_t *bg_ptr = wlmaker_background_create(
                 workspace_ptr,

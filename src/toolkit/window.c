@@ -133,6 +133,8 @@ struct _wlmtk_window_t {
     bool                      maximized;
     /** Whether this window is currently shaded. */
     bool                      shaded;
+    /** Whether this window is currently in a snapped state. */
+    bool                      snapped;
     /** Whether this window is currently activated (has keyboard focus). */
     bool                      activated;
 };
@@ -364,7 +366,7 @@ struct wlr_box wlmtk_window_get_bounding_box(wlmtk_window_t *window_ptr)
 /* ------------------------------------------------------------------------- */
 void wlmtk_window_position_changed(wlmtk_window_t *window_ptr)
 {
-    if (window_ptr->inorganic_sizing) return;
+    if (window_ptr->inorganic_sizing || window_ptr->snapped) return;
     wlmtk_element_get_position(
         wlmtk_window_element(window_ptr),
         &window_ptr->organic_bounding_box.x,
@@ -521,7 +523,8 @@ void wlmtk_window_commit_size(
     // Store organic size. If we're in an organic mode.
     if (!window_ptr->inorganic_sizing &&
         !window_ptr->fullscreen &&
-        !window_ptr->maximized) {
+        !window_ptr->maximized &&
+        !window_ptr->snapped) {
         window_ptr->organic_bounding_box.width = width;
         window_ptr->organic_bounding_box.height = height;
     }
@@ -534,6 +537,37 @@ void wlmtk_window_commit_size(
 struct wlr_box wlmtk_window_get_size(wlmtk_window_t *window_ptr)
 {
     return window_ptr->committed_size;
+}
+
+/* ------------------------------------------------------------------------- */
+uint64_t wlmtk_window_get_resizebar_height(wlmtk_window_t *window_ptr)
+{
+    if (NULL == window_ptr->resizebar_ptr) return 0;
+    return window_ptr->style_ptr->resizebar.height;
+}
+
+/* ------------------------------------------------------------------------- */
+uint64_t wlmtk_window_get_titlebar_height(wlmtk_window_t *window_ptr)
+{
+    if (NULL == window_ptr->titlebar_ptr) return 0;
+    return window_ptr->style_ptr->titlebar.height;
+}
+
+/* ------------------------------------------------------------------------- */
+uint64_t wlmtk_window_get_vertical_margin_height(wlmtk_window_t *window_ptr)
+{
+    uint64_t visible_elements = 1;
+    if (NULL != window_ptr->titlebar_ptr) visible_elements++;
+    if (NULL != window_ptr->resizebar_ptr) visible_elements++;
+    return 1 < visible_elements ?
+        (visible_elements - 1) * window_ptr->style_ptr->margin.width : 0;
+}
+
+/* ------------------------------------------------------------------------- */
+uint64_t wlmtk_window_get_vertical_border_height(wlmtk_window_t *window_ptr)
+{
+    if (!window_ptr->server_side_decorated || window_ptr->fullscreen) return 0;
+    return 2 * window_ptr->style_ptr->border.width;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -726,6 +760,24 @@ void wlmtk_window_request_shaded(wlmtk_window_t *window_ptr, bool shaded)
 bool wlmtk_window_is_shaded(wlmtk_window_t *window_ptr)
 {
     return window_ptr->shaded;
+}
+
+/* ------------------------------------------------------------------------- */
+void wlmtk_window_set_snapped(wlmtk_window_t *window_ptr, bool snapped)
+{
+    window_ptr->snapped = snapped;
+}
+
+/* ------------------------------------------------------------------------- */
+bool wlmtk_window_is_snapped(wlmtk_window_t *window_ptr)
+{
+    return window_ptr->snapped;
+}
+
+/* ------------------------------------------------------------------------- */
+struct wlr_box wlmtk_window_get_organic_box(wlmtk_window_t *window_ptr)
+{
+    return window_ptr->organic_bounding_box;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1308,7 +1360,7 @@ void test_create_destroy(bs_test_t *test_ptr)
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, wlr_output_layout_ptr);
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &ts);
+        wlr_output_layout_ptr, "t", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
 
     wlmtk_util_test_listener_t l;
@@ -1533,7 +1585,7 @@ void test_fullscreen(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &ts);
+        wlr_output_layout_ptr, "t", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_workspace_enable(ws_ptr, true);
 
@@ -1662,7 +1714,7 @@ void test_fullscreen_unmap(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &ts);
+        wlr_output_layout_ptr, "t", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_workspace_enable(ws_ptr, true);
 
@@ -1743,7 +1795,7 @@ void test_maximized(bs_test_t *test_ptr)
 
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &ts);
+        wlr_output_layout_ptr, "t", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_workspace_enable(ws_ptr, true);
 
@@ -1962,7 +2014,7 @@ void test_modifier_move(bs_test_t *test_ptr)
     wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
     struct wlmtk_tile_style ts = {};
     wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
-        wlr_output_layout_ptr, "t", &ts);
+        wlr_output_layout_ptr, "t", &ts, NULL);
     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
     wlmtk_element_set_visible(wlmtk_workspace_element(ws_ptr), true);
     wlmtk_workspace_enable(ws_ptr, true);
