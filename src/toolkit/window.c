@@ -133,6 +133,8 @@ struct _wlmtk_window_t {
     bool                      maximized;
     /** Whether this window is currently shaded. */
     bool                      shaded;
+    /** Whether this window is currently snapped to an output edge. */
+    bool                      snapped;
     /** Whether this window is currently activated (has keyboard focus). */
     bool                      activated;
 };
@@ -364,7 +366,7 @@ struct wlr_box wlmtk_window_get_bounding_box(wlmtk_window_t *window_ptr)
 /* ------------------------------------------------------------------------- */
 void wlmtk_window_position_changed(wlmtk_window_t *window_ptr)
 {
-    if (window_ptr->inorganic_sizing) return;
+    if (window_ptr->inorganic_sizing || window_ptr->snapped) return;
     wlmtk_element_get_position(
         wlmtk_window_element(window_ptr),
         &window_ptr->organic_bounding_box.x,
@@ -521,7 +523,8 @@ void wlmtk_window_commit_size(
     // Store organic size. If we're in an organic mode.
     if (!window_ptr->inorganic_sizing &&
         !window_ptr->fullscreen &&
-        !window_ptr->maximized) {
+        !window_ptr->maximized &&
+        !window_ptr->snapped) {
         window_ptr->organic_bounding_box.width = width;
         window_ptr->organic_bounding_box.height = height;
     }
@@ -534,6 +537,31 @@ void wlmtk_window_commit_size(
 struct wlr_box wlmtk_window_get_size(wlmtk_window_t *window_ptr)
 {
     return window_ptr->committed_size;
+}
+
+/* ------------------------------------------------------------------------- */
+bool wlmtk_window_content_size_from_outer_box(
+    wlmtk_window_t *window_ptr,
+    const struct wlr_box *outer_box_ptr,
+    struct wlr_box *content_box_ptr)
+{
+    struct wlr_box outer_current = wlmtk_element_get_dimensions_box(
+        wlmtk_bordered_element(&window_ptr->bordered));
+    struct wlr_box content_current = wlmtk_element_get_dimensions_box(
+        window_ptr->content_element_ptr);
+
+    int decoration_width = outer_current.width - content_current.width;
+    int decoration_height = outer_current.height - content_current.height;
+    if (outer_box_ptr->width <= decoration_width ||
+        outer_box_ptr->height <= decoration_height) {
+        return false;
+    }
+
+    *content_box_ptr = (struct wlr_box){
+        .width = outer_box_ptr->width - decoration_width,
+        .height = outer_box_ptr->height - decoration_height
+    };
+    return true;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -570,6 +598,7 @@ void wlmtk_window_request_fullscreen(
     wlmtk_window_t *window_ptr,
     bool fullscreen)
 {
+    if (fullscreen) wlmtk_window_set_snapped(window_ptr, false);
     window_ptr->inorganic_sizing = fullscreen;
 
     // TODO: Window should store the state, and then apply dimensions when
@@ -610,6 +639,7 @@ void wlmtk_window_commit_fullscreen(
     // Guard clause: Nothing to do if already in expected state.
     if (window_ptr->fullscreen == fullscreen ) return;
 
+    if (fullscreen) wlmtk_window_set_snapped(window_ptr, false);
     window_ptr->fullscreen = fullscreen;
     _wlmtk_window_apply_decoration(window_ptr);
 
@@ -636,6 +666,8 @@ void wlmtk_window_request_maximized(
     wlmtk_window_t *window_ptr,
     bool maximized)
 {
+    if (maximized) wlmtk_window_set_snapped(window_ptr, false);
+
     // Guard clause: Maximizing is refused if not mapped or on fullscreen.
     // Signal the window that it shall not be maximized.
     if (window_ptr->fullscreen || NULL == window_ptr->workspace_ptr) {
@@ -685,6 +717,7 @@ void wlmtk_window_commit_maximized(
     bool maximized)
 {
     if (window_ptr->maximized == maximized) return;
+    if (maximized) wlmtk_window_set_snapped(window_ptr, false);
     window_ptr->maximized = maximized;
 
     if (NULL != window_ptr->workspace_ptr) {
@@ -726,6 +759,51 @@ void wlmtk_window_request_shaded(wlmtk_window_t *window_ptr, bool shaded)
 bool wlmtk_window_is_shaded(wlmtk_window_t *window_ptr)
 {
     return window_ptr->shaded;
+}
+
+/* ------------------------------------------------------------------------- */
+void wlmtk_window_set_snapped(wlmtk_window_t *window_ptr, bool snapped)
+{
+    window_ptr->snapped = snapped;
+}
+
+/* ------------------------------------------------------------------------- */
+bool wlmtk_window_is_snapped(wlmtk_window_t *window_ptr)
+{
+    return window_ptr->snapped;
+}
+
+/* ------------------------------------------------------------------------- */
+bool wlmtk_window_request_unsnap(
+    wlmtk_window_t *window_ptr, int cursor_x, int cursor_y)
+{
+    if (!window_ptr->snapped) return false;
+
+    int snapped_x, snapped_y;
+    wlmtk_element_get_position(
+        wlmtk_window_element(window_ptr), &snapped_x, &snapped_y);
+    struct wlr_box snapped_size = wlmtk_window_get_size(window_ptr);
+    struct wlr_box desired_size = window_ptr->organic_bounding_box;
+
+    int new_x = snapped_x;
+    if (0 < snapped_size.width) {
+        double ratio_x =
+            (double)(cursor_x - snapped_x) / snapped_size.width;
+        new_x = cursor_x - (int)(ratio_x * desired_size.width);
+    }
+    // Cursor lives on the title bar, whose height is invariant under
+    // snap. Keep the window's top at the same Y so the cursor stays on
+    // the title bar after unsnap.
+    int new_y = snapped_y;
+    (void)cursor_y;
+
+    // Set position while still flagged snapped, so position_changed does
+    // not overwrite the organic position.
+    wlmtk_element_set_position(
+        wlmtk_window_element(window_ptr), new_x, new_y);
+    wlmtk_window_set_snapped(window_ptr, false);
+    wlmtk_window_request_size(window_ptr, &desired_size);
+    return true;
 }
 
 /* ------------------------------------------------------------------------- */

@@ -311,6 +311,20 @@ void wlmtk_window_commit_size(
 struct wlr_box wlmtk_window_get_size(wlmtk_window_t *window_ptr);
 
 /**
+ * Converts an outer window box into the corresponding content size request.
+ *
+ * @param window_ptr
+ * @param outer_box_ptr       Desired outer box, including decorations.
+ * @param content_box_ptr     Size request for the content, if true is returned.
+ *
+ * @return true if the outer box can contain the window's decorations.
+ */
+bool wlmtk_window_content_size_from_outer_box(
+    wlmtk_window_t *window_ptr,
+    const struct wlr_box *outer_box_ptr,
+    struct wlr_box *content_box_ptr);
+
+/**
  * Sets the resizing edges. Keeps the opposite edges firm when resizing.
  *
  * @param window_ptr
@@ -399,6 +413,34 @@ void wlmtk_window_request_shaded(wlmtk_window_t *window_ptr, bool shaded);
 
 /** @return whether the window currently is shaded. */
 bool wlmtk_window_is_shaded(wlmtk_window_t *window_ptr);
+
+/**
+ * Sets whether the window is currently snapped.
+ *
+ * @param window_ptr
+ * @param snapped
+ */
+void wlmtk_window_set_snapped(wlmtk_window_t *window_ptr, bool snapped);
+
+/** @return whether the window currently is snapped. */
+bool wlmtk_window_is_snapped(wlmtk_window_t *window_ptr);
+
+/**
+ * Requests the window to leave snapped mode.
+ *
+ * Restores the pre-snap size. The window is repositioned so the cursor
+ * keeps the same proportional location within the window as it had while
+ * snapped (e.g. cursor at 2/3 across the snapped width remains at 2/3
+ * across the restored width).
+ *
+ * @param window_ptr
+ * @param cursor_x            Cursor X in layout coordinates.
+ * @param cursor_y            Cursor Y in layout coordinates.
+ *
+ * @return true if the window had been snapped and an unsnap was requested.
+ */
+bool wlmtk_window_request_unsnap(
+    wlmtk_window_t *window_ptr, int cursor_x, int cursor_y);
 
 /**
  * En-/Disables the window menu.

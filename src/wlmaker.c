@@ -284,6 +284,10 @@ bool create_workspaces(
             rv = false;
             break;
         }
+        wlmtk_workspace_set_window_snap(
+            workspace_ptr,
+            server_ptr->window_snap_config.enabled,
+            server_ptr->window_snap_config.edge_resistance);
 
         if (s.color == 0) {
             s.color = server_ptr->style_ptr->background_color;

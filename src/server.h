@@ -38,6 +38,14 @@
 /** A handle for a wlmaker server. */
 typedef struct _wlmaker_server_t wlmaker_server_t;
 
+/** Configuration for edge snapping moved windows. */
+typedef struct {
+    /** Whether window snapping is enabled. */
+    bool                      enabled;
+    /** Distance from an output edge, in pixels. */
+    uint64_t                  edge_resistance;
+} wlmaker_window_snap_config_t;
+
 #include "backend/backend.h"
 #include "config.h"
 #include "corner.h"  // IWYU pragma: keep
@@ -79,6 +87,8 @@ struct _wlmaker_server_t {
     bspl_dict_t               *config_dict_ptr;
     /** Copy of the options. */
     const wlmaker_server_options_t *options_ptr;
+    /** Window edge snap configuration. */
+    wlmaker_window_snap_config_t window_snap_config;
 
     /** Wayland display. */
     struct wl_display         *wl_display_ptr;

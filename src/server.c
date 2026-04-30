@@ -49,6 +49,17 @@
 /** Name of the "seat". */
 static const char             *seat_name_ptr = "seat0";
 
+/** Descriptor for the "WindowSnap" configuration dictionary. */
+static const bspl_desc_t _wlmaker_window_snap_config_desc[] = {
+    BSPL_DESC_BOOL(
+        "Enabled", false, wlmaker_window_snap_config_t,
+        enabled, enabled, true),
+    BSPL_DESC_UINT64(
+        "EdgeResistance", false, wlmaker_window_snap_config_t,
+        edge_resistance, edge_resistance, 20),
+    BSPL_DESC_SENTINEL()
+};
+
 static void _wlmaker_server_unclaimed_button_event_handler(
     struct wl_listener *listener_ptr,
     void *data_ptr);
@@ -84,6 +95,22 @@ wlmaker_server_t *wlmaker_server_create(
     if (NULL == server_ptr->config_dict_ptr) {
         wlmaker_server_destroy(server_ptr);
         return NULL;
+    }
+    server_ptr->window_snap_config = (wlmaker_window_snap_config_t){
+        .enabled = true,
+        .edge_resistance = 20
+    };
+    bspl_dict_t *window_snap_dict_ptr = bspl_dict_get_dict(
+        server_ptr->config_dict_ptr, "WindowSnap");
+    if (NULL != window_snap_dict_ptr) {
+        if (!bspl_decode_dict(
+                window_snap_dict_ptr,
+                _wlmaker_window_snap_config_desc,
+                &server_ptr->window_snap_config)) {
+            bs_log(BS_ERROR, "Failed to decode \"WindowSnap\" config.");
+            wlmaker_server_destroy(server_ptr);
+            return NULL;
+        }
     }
 
     wl_signal_init(&server_ptr->task_list_enabled_event);

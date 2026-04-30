@@ -278,6 +278,10 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
             "New",
             &server_ptr->style_ptr->tile);
         if (NULL != workspace_ptr) {
+            wlmtk_workspace_set_window_snap(
+                workspace_ptr,
+                server_ptr->window_snap_config.enabled,
+                server_ptr->window_snap_config.edge_resistance);
             bs_dllist_node_t *bg_ptr = wlmaker_background_create(
                 workspace_ptr,
                 server_ptr->wlr_output_layout_ptr,

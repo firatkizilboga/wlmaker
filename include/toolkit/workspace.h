@@ -138,6 +138,18 @@ void wlmtk_workspace_confine_within(
     wlmtk_workspace_t *workspace_ptr,
     wlmtk_window_t *window_ptr);
 
+/**
+ * Configures edge snapping for moved windows.
+ *
+ * @param workspace_ptr
+ * @param enabled             Whether snapping is enabled.
+ * @param edge_resistance     Distance from an output edge, in pixels.
+ */
+void wlmtk_workspace_set_window_snap(
+    wlmtk_workspace_t *workspace_ptr,
+    bool enabled,
+    uint64_t edge_resistance);
+
 /** Returns @ref wlmtk_workspace_t::wlr_output_layout_ptr. */
 struct wlr_output_layout *wlmtk_workspace_get_wlr_output_layout(
     wlmtk_workspace_t *workspace_ptr);

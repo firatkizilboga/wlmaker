@@ -24,6 +24,14 @@
     };
     //! [Decoration]
 
+    //! [WindowSnap]
+    WindowSnap = {
+        Enabled = True;
+        // Distance from an output edge where move-release snaps.
+        EdgeResistance = 20;
+    };
+    //! [WindowSnap]
+
     //! [KeyBindings]
     KeyBindings = {
         "Ctrl+Alt+Logo+Q" = Quit;

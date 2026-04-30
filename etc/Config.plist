@@ -41,6 +41,11 @@
     Decoration = {
         Mode = SuggestServer;
     };
+    WindowSnap = {
+        Enabled = True;
+        // Distance from an output edge where move-release snaps.
+        EdgeResistance = 20;
+    };
     KeyBindings = {
         "Ctrl+Alt+Backspace" = Quit;
 
