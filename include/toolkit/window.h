@@ -73,6 +73,13 @@ typedef struct {
     struct wl_signal          request_close;
 
     /**
+     * Signals that the window was requested to be minimized.
+     *
+     * Applies only to windows with @ref WLMTK_WINDOW_PROPERTY_ICONIFIABLE.
+     */
+    struct wl_signal          request_minimize;
+
+    /**
      * Signals that the window's size is requested to change.
      *
      * Takes a `struct wlr_box*` as argument.

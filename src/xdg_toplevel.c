@@ -20,7 +20,9 @@
 
 #include "xdg_toplevel.h"
 
+#include <cairo.h>
 #include <libbase/libbase.h>
+#include <linux/input-event-codes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -43,6 +45,20 @@
 #include "xdg_popup.h"
 
 /* == Declarations ========================================================= */
+
+struct wlmaker_xdg_toplevel;
+
+/** State of a dock tile representing an iconified XDG toplevel. */
+typedef struct {
+    /** Tile shown in the clip/dock. */
+    wlmtk_tile_t              super_tile;
+    /** Overlay drawn atop the tile background. */
+    wlmtk_buffer_t            overlay_buffer;
+    /** Original element virtual methods. */
+    wlmtk_element_vmt_t       orig_element_vmt;
+    /** Back-link to the toplevel being represented. */
+    struct wlmaker_xdg_toplevel *wxt_ptr;
+} wlmaker_iconified_tile_t;
 
 /** State of an XDG toplevel in wlmaker. */
 struct wlmaker_xdg_toplevel {
@@ -93,6 +109,8 @@ struct wlmaker_xdg_toplevel {
 
     /** Listener for @ref wlmtk_window_events_t::request_close. */
     struct wl_listener        window_request_close_listener;
+    /** Listener for @ref wlmtk_window_events_t::request_minimize. */
+    struct wl_listener        window_request_minimize_listener;
     /** Listener for @ref wlmtk_window_events_t::set_activated. */
     struct wl_listener        window_set_activated_listener;
     /** Listener for @ref wlmtk_window_events_t::request_size. */
@@ -148,6 +166,10 @@ struct wlmaker_xdg_toplevel {
      * pending, if size was not yet non-zero.
      */
     bool                      mapped;
+    /** Workspace to restore to when the window is currently iconified. */
+    wlmtk_workspace_t         *iconified_workspace_ptr;
+    /** Dock tile shown while the window is iconified. */
+    wlmaker_iconified_tile_t  *iconified_tile_ptr;
 };
 
 struct wlmaker_xdg_toplevel *_wlmaker_xdg_toplevel_create_injected(
@@ -162,6 +184,19 @@ static void _wlmaker_xdg_toplevel_flush_properties(
     struct wlmaker_xdg_toplevel *wxt_ptr);
 static void _wlmaker_xdg_toplevel_try_map(
     struct wlmaker_xdg_toplevel *wxt_ptr);
+static bool _wlmaker_xdg_toplevel_iconify(
+    struct wlmaker_xdg_toplevel *wxt_ptr);
+static void _wlmaker_xdg_toplevel_deiconify(
+    struct wlmaker_xdg_toplevel *wxt_ptr);
+static wlmaker_iconified_tile_t *_wlmaker_iconified_tile_create(
+    struct wlmaker_xdg_toplevel *wxt_ptr);
+static void _wlmaker_iconified_tile_destroy(
+    wlmaker_iconified_tile_t *tile_ptr);
+static bool _wlmaker_iconified_tile_update_overlay(
+    wlmaker_iconified_tile_t *tile_ptr);
+static bool _wlmaker_iconified_tile_pointer_button(
+    wlmtk_element_t *element_ptr,
+    const wlmtk_button_event_t *button_event_ptr);
 
 static void _wlmaker_xdg_toplevel_handle_destroy(
     struct wl_listener *listener_ptr,
@@ -211,6 +246,9 @@ static void _wlmaker_xdg_toplevel_handle_surface_commit(
 static void _wlmaker_xdg_toplevel_handle_window_request_close(
     struct wl_listener *listener_ptr,
     void *data_ptr);
+static void _wlmaker_xdg_toplevel_handle_window_request_minimize(
+    struct wl_listener *listener_ptr,
+    void *data_ptr);
 static void _wlmaker_xdg_toplevel_handle_window_set_activated(
     struct wl_listener *listener_ptr,
     void *data_ptr);
@@ -255,6 +293,7 @@ void wlmaker_xdg_toplevel_destroy(struct wlmaker_xdg_toplevel *wxt_ptr)
     wlmtk_util_disconnect_listener(&wxt_ptr->window_request_fullscreen_listener);
     wlmtk_util_disconnect_listener(&wxt_ptr->window_request_size_listener);
     wlmtk_util_disconnect_listener(&wxt_ptr->window_set_activated_listener);
+    wlmtk_util_disconnect_listener(&wxt_ptr->window_request_minimize_listener);
     wlmtk_util_disconnect_listener(&wxt_ptr->window_request_close_listener);
 
     wlmtk_util_disconnect_listener(&wxt_ptr->surface_commit_listener);
@@ -276,6 +315,12 @@ void wlmaker_xdg_toplevel_destroy(struct wlmaker_xdg_toplevel *wxt_ptr)
     if (NULL != wxt_ptr->tl_menu_ptr) {
         wlmaker_tl_menu_destroy(wxt_ptr->tl_menu_ptr);
         wxt_ptr->tl_menu_ptr = NULL;
+    }
+
+    if (NULL != wxt_ptr->iconified_tile_ptr) {
+        _wlmaker_iconified_tile_destroy(wxt_ptr->iconified_tile_ptr);
+        wxt_ptr->iconified_tile_ptr = NULL;
+        wxt_ptr->iconified_workspace_ptr = NULL;
     }
 
     if (NULL != wxt_ptr->window_ptr) {
@@ -433,6 +478,10 @@ struct wlmaker_xdg_toplevel *_wlmaker_xdg_toplevel_create_injected(
         &wlmaker_xdg_toplevel_ptr->window_request_close_listener,
         _wlmaker_xdg_toplevel_handle_window_request_close);
     wlmtk_util_connect_listener_signal(
+        &wlmtk_window_events(wlmaker_xdg_toplevel_ptr->window_ptr)->request_minimize,
+        &wlmaker_xdg_toplevel_ptr->window_request_minimize_listener,
+        _wlmaker_xdg_toplevel_handle_window_request_minimize);
+    wlmtk_util_connect_listener_signal(
         &wlmtk_window_events(wlmaker_xdg_toplevel_ptr->window_ptr)->set_activated,
         &wlmaker_xdg_toplevel_ptr->window_set_activated_listener,
         _wlmaker_xdg_toplevel_handle_window_set_activated);
@@ -518,6 +567,7 @@ void _wlmaker_xdg_toplevel_flush_properties(
 void _wlmaker_xdg_toplevel_try_map(struct wlmaker_xdg_toplevel *wxt_ptr)
 {
     if (!wxt_ptr->mapped) return;
+    if (NULL != wxt_ptr->iconified_tile_ptr) return;
     struct wlr_box committed_size = wlmtk_window_get_size(wxt_ptr->window_ptr);
     if (0 == committed_size.width || 0 == committed_size.height) return;
 
@@ -526,6 +576,169 @@ void _wlmaker_xdg_toplevel_try_map(struct wlmaker_xdg_toplevel *wxt_ptr)
     wlmtk_workspace_t *workspace_ptr = wlmtk_root_get_current_workspace(
         wxt_ptr->server_ptr->root_ptr);
     wlmtk_workspace_map_window(workspace_ptr, wxt_ptr->window_ptr);
+}
+
+/* ------------------------------------------------------------------------- */
+/** Iconifies the toplevel: create a dock tile and unmap the window. */
+bool _wlmaker_xdg_toplevel_iconify(struct wlmaker_xdg_toplevel *wxt_ptr)
+{
+    if (NULL != wxt_ptr->iconified_tile_ptr) return true;
+    if (NULL == wxt_ptr->server_ptr->clip_dock_ptr) return false;
+
+    wlmtk_workspace_t *workspace_ptr = wlmtk_window_get_workspace(
+        wxt_ptr->window_ptr);
+    if (NULL == workspace_ptr) return false;
+
+    wlmaker_iconified_tile_t *tile_ptr = _wlmaker_iconified_tile_create(
+        wxt_ptr);
+    if (NULL == tile_ptr) return false;
+
+    wxt_ptr->iconified_workspace_ptr = workspace_ptr;
+    wxt_ptr->iconified_tile_ptr = tile_ptr;
+    wlmtk_dock_add_tile(wxt_ptr->server_ptr->clip_dock_ptr,
+                        &tile_ptr->super_tile);
+    wlmtk_workspace_unmap_window(workspace_ptr, wxt_ptr->window_ptr);
+    return true;
+}
+
+/* ------------------------------------------------------------------------- */
+/** Restores an iconified toplevel and removes its dock tile. */
+void _wlmaker_xdg_toplevel_deiconify(struct wlmaker_xdg_toplevel *wxt_ptr)
+{
+    wlmtk_workspace_t *workspace_ptr = wxt_ptr->iconified_workspace_ptr;
+
+    if (NULL != wxt_ptr->iconified_tile_ptr) {
+        _wlmaker_iconified_tile_destroy(wxt_ptr->iconified_tile_ptr);
+        wxt_ptr->iconified_tile_ptr = NULL;
+    }
+    wxt_ptr->iconified_workspace_ptr = NULL;
+
+    if (wxt_ptr->mapped &&
+        NULL != workspace_ptr &&
+        NULL == wlmtk_window_get_workspace(wxt_ptr->window_ptr)) {
+        wlmtk_workspace_map_window(workspace_ptr, wxt_ptr->window_ptr);
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/** Creates the dock tile for an iconified toplevel. */
+wlmaker_iconified_tile_t *_wlmaker_iconified_tile_create(
+    struct wlmaker_xdg_toplevel *wxt_ptr)
+{
+    wlmaker_iconified_tile_t *tile_ptr = logged_calloc(1, sizeof(*tile_ptr));
+    if (NULL == tile_ptr) return NULL;
+
+    tile_ptr->wxt_ptr = wxt_ptr;
+    if (!wlmtk_tile_init(&tile_ptr->super_tile,
+                         &wxt_ptr->server_ptr->style_ptr->tile)) {
+        free(tile_ptr);
+        return NULL;
+    }
+    if (!wlmtk_buffer_init(&tile_ptr->overlay_buffer)) {
+        wlmtk_tile_fini(&tile_ptr->super_tile);
+        free(tile_ptr);
+        return NULL;
+    }
+    wlmtk_element_set_visible(
+        wlmtk_buffer_element(&tile_ptr->overlay_buffer), true);
+    if (!_wlmaker_iconified_tile_update_overlay(tile_ptr)) {
+        wlmtk_buffer_fini(&tile_ptr->overlay_buffer);
+        wlmtk_tile_fini(&tile_ptr->super_tile);
+        free(tile_ptr);
+        return NULL;
+    }
+    wlmtk_tile_set_overlay(
+        &tile_ptr->super_tile,
+        wlmtk_buffer_element(&tile_ptr->overlay_buffer));
+
+    tile_ptr->orig_element_vmt = wlmtk_element_extend(
+        wlmtk_tile_element(&tile_ptr->super_tile),
+        &(wlmtk_element_vmt_t){
+            .pointer_button = _wlmaker_iconified_tile_pointer_button
+        });
+    wlmtk_element_set_visible(
+        wlmtk_tile_element(&tile_ptr->super_tile), true);
+    return tile_ptr;
+}
+
+/* ------------------------------------------------------------------------- */
+/** Destroys the dock tile for an iconified toplevel. */
+void _wlmaker_iconified_tile_destroy(wlmaker_iconified_tile_t *tile_ptr)
+{
+    if (NULL == tile_ptr) return;
+
+    if (NULL != wlmtk_tile_element(&tile_ptr->super_tile)->parent_container_ptr) {
+        wlmtk_dock_remove_tile(
+            tile_ptr->wxt_ptr->server_ptr->clip_dock_ptr,
+            &tile_ptr->super_tile);
+    }
+    wlmtk_tile_set_overlay(&tile_ptr->super_tile, NULL);
+    wlmtk_buffer_fini(&tile_ptr->overlay_buffer);
+    wlmtk_tile_fini(&tile_ptr->super_tile);
+    free(tile_ptr);
+}
+
+/* ------------------------------------------------------------------------- */
+/** Updates the iconified window tile overlay. */
+bool _wlmaker_iconified_tile_update_overlay(wlmaker_iconified_tile_t *tile_ptr)
+{
+    uint64_t size = tile_ptr->super_tile.style.size;
+    struct wlr_buffer *wlr_buffer_ptr = bs_gfxbuf_create_wlr_buffer(
+        size, size);
+    if (NULL == wlr_buffer_ptr) return false;
+
+    cairo_t *cairo_ptr = cairo_create_from_wlr_buffer(wlr_buffer_ptr);
+    if (NULL == cairo_ptr) {
+        wlr_buffer_drop(wlr_buffer_ptr);
+        return false;
+    }
+
+    cairo_save(cairo_ptr);
+    cairo_set_operator(cairo_ptr, CAIRO_OPERATOR_CLEAR);
+    cairo_paint(cairo_ptr);
+    cairo_restore(cairo_ptr);
+
+    wlmaker_primitives_draw_minimize_icon(
+        cairo_ptr, tile_ptr->super_tile.style.content_size, 0xffffffff);
+
+    const char *title_ptr = wlmtk_window_get_title(tile_ptr->wxt_ptr->window_ptr);
+    char label[2] = { title_ptr[0] ? title_ptr[0] : '?', '\0' };
+    cairo_select_font_face(
+        cairo_ptr, "Helvetica", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cairo_ptr, 14.0 * size / 64.0);
+    cairo_set_source_argb8888(cairo_ptr, 0xffffffff);
+    cairo_move_to(cairo_ptr, 6.0 * size / 64.0, 18.0 * size / 64.0);
+    cairo_show_text(cairo_ptr, label);
+
+    cairo_destroy(cairo_ptr);
+
+    wlmtk_buffer_set(&tile_ptr->overlay_buffer, wlr_buffer_ptr);
+    wlr_buffer_drop(wlr_buffer_ptr);
+    return true;
+}
+
+/* ------------------------------------------------------------------------- */
+/** Handles clicks on an iconified window tile. */
+bool _wlmaker_iconified_tile_pointer_button(
+    wlmtk_element_t *element_ptr,
+    const wlmtk_button_event_t *button_event_ptr)
+{
+    wlmaker_iconified_tile_t *tile_ptr = BS_CONTAINER_OF(
+        element_ptr, wlmaker_iconified_tile_t,
+        super_tile.super_container.super_element);
+
+    if (BTN_LEFT == button_event_ptr->button) {
+        if (WLMTK_BUTTON_CLICK == button_event_ptr->type) {
+            _wlmaker_xdg_toplevel_deiconify(tile_ptr->wxt_ptr);
+        }
+        return true;
+    }
+
+    if (NULL != tile_ptr->orig_element_vmt.pointer_button) {
+        return tile_ptr->orig_element_vmt.pointer_button(
+            element_ptr, button_event_ptr);
+    }
+    return false;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -580,10 +793,10 @@ void _wlmaker_xdg_toplevel_handle_request_minimize(
     struct wl_listener *listener_ptr,
     __UNUSED__ void *data_ptr)
 {
-    struct wlmaker_xdg_toplevel *wlmaker_xdg_toplevel_ptr = BS_CONTAINER_OF(
+    struct wlmaker_xdg_toplevel *wxt_ptr = BS_CONTAINER_OF(
         listener_ptr, struct wlmaker_xdg_toplevel, request_minimize_listener);
 
-    bs_log(BS_ERROR, "TODO: Request minimize %p", wlmaker_xdg_toplevel_ptr);
+    wlmtk_window_request_minimize(wxt_ptr->window_ptr);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -732,6 +945,11 @@ void _wlmaker_xdg_toplevel_handle_surface_unmap(
             wlmtk_window_get_workspace(wxt_ptr->window_ptr),
             wxt_ptr->window_ptr);
     }
+    if (NULL != wxt_ptr->iconified_tile_ptr) {
+        _wlmaker_iconified_tile_destroy(wxt_ptr->iconified_tile_ptr);
+        wxt_ptr->iconified_tile_ptr = NULL;
+        wxt_ptr->iconified_workspace_ptr = NULL;
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -791,6 +1009,22 @@ void _wlmaker_xdg_toplevel_handle_window_request_close(
 
     wlr_xdg_toplevel_send_close(
         wlmaker_xdg_toplevel_ptr->wlr_xdg_toplevel_ptr);
+}
+
+/* ------------------------------------------------------------------------- */
+/** Handles the window's request_minimize event. */
+void _wlmaker_xdg_toplevel_handle_window_request_minimize(
+    struct wl_listener *listener_ptr,
+    __UNUSED__ void *data_ptr)
+{
+    struct wlmaker_xdg_toplevel *wxt_ptr = BS_CONTAINER_OF(
+        listener_ptr,
+        struct wlmaker_xdg_toplevel,
+        window_request_minimize_listener);
+
+    if (!_wlmaker_xdg_toplevel_iconify(wxt_ptr)) {
+        bs_log(BS_ERROR, "Failed to iconify XDG toplevel %p", wxt_ptr);
+    }
 }
 
 /* ------------------------------------------------------------------------- */

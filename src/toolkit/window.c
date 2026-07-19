@@ -223,6 +223,7 @@ wlmtk_window_t *wlmtk_window_create(
     wlmtk_menu_style_ref_retain(menu_style_ref_ptr);
     wl_signal_init(&window_ptr->events.state_changed);
     wl_signal_init(&window_ptr->events.request_close);
+    wl_signal_init(&window_ptr->events.request_minimize);
     wl_signal_init(&window_ptr->events.set_activated);
     wl_signal_init(&window_ptr->events.request_size);
     wl_signal_init(&window_ptr->events.request_fullscreen);
@@ -596,7 +597,8 @@ void wlmtk_window_request_close(wlmtk_window_t *window_ptr)
 /* ------------------------------------------------------------------------- */
 void wlmtk_window_request_minimize(wlmtk_window_t *window_ptr)
 {
-    bs_log(BS_ERROR, "TODO: Request minimize for window %p", window_ptr);
+    if (!(window_ptr->properties & WLMTK_WINDOW_PROPERTY_ICONIFIABLE)) return;
+    wl_signal_emit(&window_ptr->events.request_minimize, NULL);
 }
 
 /* ------------------------------------------------------------------------- */
